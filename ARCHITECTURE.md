@@ -133,6 +133,30 @@ Two rules that matter more than they look:
 During a back-off `check()` returns immediately with no network call, which is the actual saving:
 the agent never opens a browser or builds a prompt.
 
+### Pacing, not just mopping up
+
+Everything above is a reaction — it limits the damage after a limit is hit. `take()` is the
+proactive half: a token bucket per provider, refilled continuously by elapsed time rather than by
+a timer, so there is nothing to catch up after an eviction and no tick to miss.
+
+It matters that the bucket is **shared**. A rate limiter inside each agent gives every process its
+own burst, so ten agents at "10 per minute" produce a hundred. One Durable Object per provider
+means one allowance, drawn down by whoever asks first.
+
+A refusal returns `retryAfter` computed from the actual shortfall and rate, so a backed-up fleet
+spreads out instead of every agent retrying on the same one-second timer.
+
+Two orderings worth stating:
+
+- **A closed gate outranks the bucket.** There is no point pacing politely into a window that is
+  already spent, so `take()` checks state before tokens and says which refused it.
+- **A 429 halves the rate.** The provider has just told us our pace is wrong; resuming at exactly
+  that pace would earn the same answer. The rate floors at 6/min and is restored by `configure()`.
+
+What is deliberately missing: per-agent fairness inside the bucket. A noisy agent can currently
+drink the fleet's allowance. Weighted draw per agent is the obvious next step, and the ledger
+already records who took what.
+
 ## Failure handling
 
 | Failure | Behaviour |

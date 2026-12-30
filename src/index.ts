@@ -102,6 +102,22 @@ export default {
         }
         return json(await gate.report(body.agent ?? "unknown", signal, body.detail ?? ""));
       }
+      if (request.method === "POST" && action === "take") {
+        const body = await readJson<{ agent?: string; cost?: number }>(request);
+        const result = await gate.take(body.agent ?? "unknown", body.cost ?? 1);
+        // 429 so an ordinary HTTP client backs off without special-casing us.
+        return json(result, result.ok ? 200 : 429);
+      }
+      if (request.method === "GET" && action === "budget") {
+        return json(await gate.budget());
+      }
+      if (request.method === "POST" && action === "configure") {
+        const body = await readJson<{ ratePerMin?: number; burst?: number }>(request);
+        if (typeof body.ratePerMin !== "number" || body.ratePerMin <= 0) {
+          return json({ error: "ratePerMin must be a positive number" }, 400);
+        }
+        return json(await gate.configure(body.ratePerMin, body.burst));
+      }
       if (request.method === "POST" && action === "reset") {
         return json(await gate.reset());
       }

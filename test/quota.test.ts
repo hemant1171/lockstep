@@ -75,6 +75,68 @@ describe("quota gate", () => {
     expect((await dead.check()).state).toBe("exhausted");
   });
 
+  it("paces the fleet with a shared token bucket", async () => {
+    const gate = env.QUOTA.getByName(provider("bucket"));
+    await gate.configure(60, 3); // 1/sec, 3 banked
+
+    // The burst is spendable immediately...
+    for (let i = 0; i < 3; i++) {
+      const r = await gate.take("redditAgent");
+      expect(r.ok).toBe(true);
+    }
+    // ...and then the fleet has to wait, rather than firing anyway.
+    const denied = await gate.take("twitterAgent");
+    expect(denied.ok).toBe(false);
+    expect(denied.reason).toBe("rate");
+    expect(denied.state).toBe("ok"); // the provider has not said no — we have
+    expect(denied.retryAfter).toBeGreaterThan(Date.now());
+  });
+
+  it("shares one allowance across every agent, not one each", async () => {
+    const gate = env.QUOTA.getByName(provider("shared"));
+    await gate.configure(60, 2);
+
+    expect((await gate.take("redditAgent")).ok).toBe(true);
+    expect((await gate.take("twitterAgent")).ok).toBe(true);
+    // A third agent finds the budget already spent by its siblings. That is the
+    // whole point: per-process limiters would each allow their own burst.
+    expect((await gate.take("linkedinAgent")).ok).toBe(false);
+  });
+
+  it("refills over time", async () => {
+    const gate = env.QUOTA.getByName(provider("refill"));
+    await gate.configure(6000, 1); // 100/sec so the test does not sleep long
+    expect((await gate.take("agent")).ok).toBe(true);
+    expect((await gate.take("agent")).ok).toBe(false);
+
+    await new Promise((r) => setTimeout(r, 60));
+    expect((await gate.take("agent")).ok).toBe(true);
+  });
+
+  it("refuses on a closed gate before it even considers the pace", async () => {
+    const gate = env.QUOTA.getByName(provider("closed"));
+    await gate.configure(6000, 50); // plenty of tokens
+    await gate.report("twitterAgent", "exhausted");
+
+    const r = await gate.take("redditAgent");
+    expect(r.ok).toBe(false);
+    expect(r.reason).toBe("backoff"); // not "rate" — the window is spent
+    expect(r.state).toBe("exhausted");
+  });
+
+  it("slows its own pace when the provider throttles it", async () => {
+    const gate = env.QUOTA.getByName(provider("adapt"));
+    await gate.configure(120, 5);
+    const before = (await gate.budget()).ratePerMin;
+
+    await gate.report("redditAgent", "throttled", "429");
+    const after = (await gate.budget()).ratePerMin;
+
+    // Returning to exactly the rate that just earned a 429 would be daft.
+    expect(after).toBeLessThan(before);
+    expect(after).toBe(60);
+  });
+
   it("keeps an auditable history of who saw what", async () => {
     const gate = env.QUOTA.getByName(provider("history"));
     await gate.report("redditAgent", "throttled", "429 from provider");

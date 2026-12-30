@@ -33,10 +33,12 @@ ledger stream from the arbiter over a WebSocket, and nothing is simulated.
 | A crashed holder frees the resource | TTL + heartbeat, reaped by alarm and on every read | `crash recovery` |
 | A zombie's late write is refused | Monotonic fencing token, checked on every call | `fencing` |
 | A fleet backs off a hard limit once | Shared quota gate separating throttle from exhaustion | `quota gate` |
+| A fleet paces itself before hitting a limit | One shared token bucket per provider, not one per process | `paces the fleet`, `shares one allowance` |
+| The pace adapts to reality | A 429 halves the rate rather than resuming the speed that failed | `slows its own pace` |
 
 ```
 npm install
-npm test        # 21 tests, the guarantees above
+npm test        # 26 tests, the guarantees above
 npm run dev     # http://localhost:8787
 npm run deploy
 ```
@@ -53,6 +55,9 @@ GET  /v1/resources/:name/validate?fence=N
 GET  /v1/resources/:name/stream      (WebSocket, pushes status on every change)
 
 GET  /v1/quota/:provider/check       -> { state: ok | throttled | exhausted, ... }
+POST /v1/quota/:provider/take        { agent, cost? }   -> 200 allowed / 429 wait
+GET  /v1/quota/:provider/budget      -> { tokens, burst, ratePerMin, state }
+POST /v1/quota/:provider/configure   { ratePerMin, burst? }
 POST /v1/quota/:provider/report      { agent, signal, detail? }
 GET  /v1/quota/:provider/history
 ```
@@ -68,6 +73,13 @@ for (const unit of work) {
   if (hb.shouldYield) return release(lease, "yielded");
 }
 await release(lease, "done");
+```
+
+Spending a shared quota is two lines:
+
+```js
+const t = await take({ agent: "redditAgent" });
+if (!t.ok) return waitUntil(t.retryAfter);   // paced, or the window is spent
 ```
 
 The only discipline Lockstep asks of an agent is that it checks in **between** units of work
