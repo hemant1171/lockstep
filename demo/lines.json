@@ -1,0 +1,30 @@
+[
+  {
+    "id": "01-intro",
+    "text": "Every agent fleet eventually shares something it cannot share. One logged-in browser session. One rate-limited key. One phone number. Two agents reaching for it in the same moment is how you get interleaved sessions and burned quota. Lockstep is the broker that stops that."
+  },
+  {
+    "id": "02-contend",
+    "text": "Three agents ask for the same resource. One gets it. The other two queue in arrival order, and the ledger records every grant. Each resource is its own Durable Object, so the serialization point is the object itself. There is no lock table to go stale."
+  },
+  {
+    "id": "03-vip",
+    "text": "A human needs the browser. The VIP lane jumps the queue, but the holder is not killed. It is asked to yield, and it stands down at the next unit boundary, not in the middle of a write, then rejoins the back of the queue with its remaining work intact. That is the difference between a clean handover and a half-posted comment."
+  },
+  {
+    "id": "04-crash",
+    "text": "Now the holder dies without releasing. The lease has a time to live and a heartbeat. When the heartbeat stops, the lease expires, the holder is presumed dead, and the next waiter is promoted. Nothing hangs forever."
+  },
+  {
+    "id": "05-fence",
+    "text": "The dead agent comes back and tries to finish its write. Every grant carries a monotonic fencing token. Its token is two generations old, so the write is refused. A lease that can expire without fencing is not a lease. It is a suggestion."
+  },
+  {
+    "id": "06-quota",
+    "text": "The second half is quota. Five agents hit one provider in the same instant against a burst of three. Three go through, two are paced. The bucket belongs to the fleet, not to each process. A limiter inside each bot is how ten bots at ten a minute send a hundred. And when the provider answers four twenty nine, the gate halves its own pace instead of resuming the speed that just failed."
+  },
+  {
+    "id": "07-close",
+    "text": "Cloudflare Workers, Durable Objects on SQLite, WebSocket hibernation for the live ledger. Twenty six tests. Source and architecture notes are in the repository."
+  }
+]

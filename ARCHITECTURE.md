@@ -93,9 +93,15 @@ holder          arbiter         new holder
 ```
 
 Every grant carries a monotonic fence. The holder presents it on every call, and a proxy in front
-of the real resource calls `validate(fence)` before letting a write through. A fence lower than
-the current one is refused. The paused holder wakes up, finds its token stale, and stops — which
-is the difference between a lease that is safe to expire and one that is not.
+of the real resource calls `validate(fence)` before letting a write through. A fence that is not the
+holder's current one is refused. The paused holder wakes up, finds its token stale, and stops —
+which is the difference between a lease that is safe to expire and one that is not.
+
+`validate` reports *why* it refused, because the two reasons need different handling and reading
+them as one produced a real bug: `superseded` means somebody else holds the resource now, so the
+caller should go back to the queue; `no-holder` means that grant is simply over and nothing holds
+it, so the caller should acquire afresh. Collapsing them had the dashboard announce that a write
+had been overtaken by the very fence it was carrying.
 
 `reapIfOverdue` runs on every entry point, not just in the alarm, so a caller never observes a
 lease that is past its deadline just because the alarm has not fired yet.

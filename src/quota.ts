@@ -296,7 +296,10 @@ export class QuotaGate extends DurableObject<Env> {
   /** Test and ops hook: clear the gate without waiting out the window. */
   async reset(): Promise<{ ok: true }> {
     this.ctx.storage.sql.exec(
-      "UPDATE gate SET state = 'ok', until = 0, since = 0, alerted = 0, tokens = burst, refilled_at = ? WHERE one = 1",
+      // The pace is restored too: a 429 halves it, and a reset that left the
+      // halved rate in place would look like the gate had simply got slower.
+      "UPDATE gate SET state = 'ok', until = 0, since = 0, alerted = 0, rate_per_min = ?, tokens = burst, refilled_at = ? WHERE one = 1",
+      DEFAULT_RATE_PER_MIN,
       Date.now(),
     );
     return { ok: true };

@@ -3,3 +3,10 @@ node_modules/
 .dev.vars
 dist/
 .DS_Store
+
+# The demo recording: the raw capture and the intermediate audio are rebuilt by
+# `python3 demo/record.py && python3 demo/build.py`. The rendered narration and
+# the finished video are kept, so the clip can be checked without re-recording.
+demo/raw/
+demo/.build/
+demo/final-frame.png

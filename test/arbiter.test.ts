@@ -253,3 +253,27 @@ describe("ledger", () => {
     expect(kinds).toContain("promoted");
   });
 });
+
+it("tells a superseded fence apart from a dead one", async () => {
+  const name = `fence-reason-${crypto.randomUUID()}`;
+  const arbiter = env.ARBITER.getByName(name);
+
+  const first = await arbiter.acquire({ agent: "redditAgent", lane: "bot", ttlMs: 30_000 });
+  expect(first.granted).toBe(true);
+  const stale = first.granted ? first.fence : 0;
+
+  // Still the holder: the token is good.
+  expect((await arbiter.validate(stale)).valid).toBe(true);
+
+  await arbiter.release({ leaseId: first.granted ? first.leaseId : "", fence: stale, outcome: "done" });
+  const orphaned = await arbiter.validate(stale);
+  expect(orphaned.valid).toBe(false);
+  expect(orphaned.reason).toBe("no-holder");
+
+  const second = await arbiter.acquire({ agent: "twitterAgent", lane: "bot", ttlMs: 30_000 });
+  expect(second.granted).toBe(true);
+  const superseded = await arbiter.validate(stale);
+  expect(superseded.valid).toBe(false);
+  expect(superseded.reason).toBe("superseded");
+  expect(superseded.current).toBeGreaterThan(stale);
+});

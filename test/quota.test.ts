@@ -147,3 +147,18 @@ describe("quota gate", () => {
     expect(log.map((e) => e.agent)).toContain("redditAgent");
   });
 });
+
+it("a reset restores the pace, not just the allowance", async () => {
+  const gate = env.QUOTA.getByName(`reset-pace-${crypto.randomUUID()}`);
+  // 24 on purpose: halved it is 12, which is nothing like the 60 default, so a
+  // reset that quietly left the halved rate in place would fail this.
+  await gate.configure(24, 4);
+  await gate.report("redditAgent", "throttled", "429");
+  expect((await gate.budget()).ratePerMin).toBe(12); // halved by the 429
+
+  await gate.reset();
+  const after = await gate.budget();
+  expect(after.ratePerMin).toBe(60); // back to the default, not 12
+  expect(after.state).toBe("ok");
+  expect(after.tokens).toBe(after.burst);
+});

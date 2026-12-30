@@ -382,13 +382,21 @@ export class ResourceArbiter extends DurableObject<Env> {
    * holder's?". A proxy in front of the real resource calls this and refuses
    * the write when it is not.
    */
-  async validate(fence: Fence): Promise<{ valid: boolean; current: Fence }> {
+  async validate(
+    fence: Fence,
+  ): Promise<{ valid: boolean; current: Fence; reason?: "superseded" | "no-holder" }> {
     this.reapIfOverdue(Date.now());
     const h = this.holder();
     const current = this.currentFence();
     const valid = !!h && h.fence === fence;
-    if (!valid) this.log("fence-rejected", h?.agent ?? "unknown", fence, "validate");
-    return { valid, current };
+    if (valid) return { valid, current };
+    // Two different refusals that a caller has to tell apart: somebody else
+    // holds the resource now, or nobody does and this token is simply dead.
+    // Reporting both as "superseded" made the dashboard claim a write had been
+    // overtaken by the very fence it was carrying.
+    const reason = h ? "superseded" : "no-holder";
+    this.log("fence-rejected", h?.agent ?? "unknown", fence, `validate · ${reason}`);
+    return { valid, current, reason };
   }
 
   /** Ask the current holder to stand down at its next boundary. */

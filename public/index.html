@@ -42,7 +42,7 @@ h1{font-size:25px;letter-spacing:-.025em;font-weight:650;margin:30px 0 6px;font-
 .btn.vipb{background:var(--vip);border-color:var(--vip);color:#160d2e;font-weight:560}
 .btn.dang{border-color:rgba(255,92,92,.45);color:#ffb3b3}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-.led{font-family:var(--mono);font-size:12px;max-height:420px;overflow:auto}
+.led{font-family:var(--mono);font-size:12px;max-height:260px;overflow:auto}
 .led div.e{padding:6px 0;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:baseline}
 .led .t{color:var(--faint);flex:none}
 .led .ev{flex:none;width:86px}
@@ -113,14 +113,22 @@ code{font-family:var(--mono);background:var(--panel2);padding:1.5px 5px;border-r
       <div class="kv"><span>State</span><span id="q-state" class="pill p-ok">ok</span></div>
       <div class="kv"><span>Reopens</span><span id="q-until">—</span></div>
       <div class="kv"><span>Reports seen</span><span id="q-seen">0</span></div>
+      <div class="kv"><span>Allowance left</span><span id="q-tokens">—</span></div>
+      <div class="kv"><span>Pace</span><span id="q-rate">—</span></div>
       <div class="row">
         <button class="btn" id="q-thr">Report 429</button>
         <button class="btn dang" id="q-exh">Report usage limit</button>
         <button class="btn" id="q-ok">Report success</button>
       </div>
+      <div class="row">
+        <button class="btn vipb" id="q-spend">Five agents fire at once</button>
+        <button class="btn" id="q-qreset">Reset gate</button>
+      </div>
       <p class="note">A lease stops two agents touching one resource. This stops a whole fleet retrying a
       limit that has not moved. A <code>429</code> buys a short, silent back-off; a hard
-      <code>usage limit</code> stands the fleet down for the window and alerts a human once.</p>
+      <code>usage limit</code> stands the fleet down for the window and alerts a human once.
+      The allowance above is <b>one bucket for the whole fleet</b> — a limiter inside each process
+      gives every one of them its own burst, which is how ten bots at "ten a minute" send a hundred.</p>
     </div>
   </div>
 
@@ -131,7 +139,7 @@ code{font-family:var(--mono);background:var(--panel2);padding:1.5px 5px;border-r
   <p class="note">API: <code>POST /v1/resources/:name/acquire</code> ·
   <code>POST …/heartbeat</code> · <code>POST …/release</code> ·
   <code>GET …/validate?fence=N</code> · <code>GET …/stream</code> (WebSocket) ·
-  <code>GET /v1/quota/:provider/check</code>.
+  <code>GET /v1/quota/:provider/check</code> · <code>POST …/take</code> · <code>GET …/budget</code>.
   Source and architecture notes in the repository.</p>
 </div>
 
@@ -264,13 +272,17 @@ $("b-kill").onclick = async () => {
 };
 
 $("b-stale").onclick = async () => {
-  const fence = staleFence ?? lastFence;
-  if (fence === null) { say("Run the agents first so there is a fence to replay."); return; }
+  const fence = staleFence ?? (lastFence !== null ? lastFence - 1 : null);
+  if (fence === null || fence < 1) { say("Run the agents first so there is an old fence to replay."); return; }
   const r = await fetch(`${base()}/validate?fence=${fence}`);
   const body = await r.json();
-  say(body.valid
-    ? `Fence <b>${fence}</b> is still current, so this write is allowed. Kill the holder, wait for its lease to expire, then try again to see the same write refused.`
-    : `Write carrying fence <b>${fence}</b> <b>refused</b> — the resource has moved on to fence ${body.current}. This is what makes lease expiry safe: a zombie holder waking up mid-request cannot overwrite the agent that replaced it.`);
+  if (body.valid) {
+    say(`Fence <b>${fence}</b> is still current, so this write is allowed. Kill the holder, wait for its lease to expire, then try again to see the same write refused.`);
+  } else if (body.reason === "no-holder") {
+    say(`Write carrying fence <b>${fence}</b> <b>refused</b> — that lease is finished and nothing holds this resource. A token is only good while the grant it came from is.`);
+  } else {
+    say(`Write carrying fence <b>${fence}</b> <b>refused</b> — the resource has moved on to fence ${body.current}. This is what makes lease expiry safe: a zombie holder waking up mid-request cannot overwrite the agent that replaced it.`);
+  }
 };
 
 $("b-drain").onclick = async () => {
@@ -306,6 +318,30 @@ $("q-ok").onclick = async () => {
   say("Success reported. That reopens the gate after a throttle, but it does not buy back a spent window after hard exhaustion.");
 };
 
+// Five agents reach for the same provider in the same instant. The bucket is
+// shared, so the fleet's burst is the fleet's — not one burst each.
+const FLEET = ["redditAgent", "twitterAgent", "linkedinAgent", "discordAgent", "reviewBot"];
+$("q-spend").onclick = async () => {
+  await quota("configure", { ratePerMin: 60, burst: 3 });
+  const results = await Promise.all(
+    FLEET.map((agent) => quota("take", { agent, cost: 1 }).then((r) => ({ agent, r }))),
+  );
+  const ok = results.filter((x) => x.r.ok);
+  const paced = results.filter((x) => !x.r.ok);
+  await refreshQuota();
+  say(
+    `Five agents asked at once against a burst of three. <b>${ok.length} went through</b>` +
+      ` (${ok.map((x) => x.agent).join(", ")}) and <b>${paced.length} were paced</b>` +
+      ` (${paced.map((x) => `${x.agent}: ${x.r.reason}`).join(", ")}).` +
+      ` A limiter inside each process would have let all five through.`,
+  );
+};
+$("q-qreset").onclick = async () => {
+  await quota("reset", {});
+  await refreshQuota();
+  say("Gate reset: back-off cleared and the fleet's allowance refilled.");
+};
+
 // ----------------------------------------------------------------- render
 let latest = null;
 
@@ -319,9 +355,15 @@ function renderQuota(state) {
 }
 
 async function refreshQuota() {
-  const [state, log] = await Promise.all([quota("check"), quota("history")]);
+  const [state, log, budget] = await Promise.all([
+    quota("check"),
+    quota("history"),
+    quota("budget"),
+  ]);
   renderQuota(state);
   $("q-seen").textContent = log.length;
+  $("q-tokens").textContent = `${budget.tokens.toFixed(2)} / ${budget.burst}`;
+  $("q-rate").textContent = `${budget.ratePerMin}/min, shared`;
 }
 
 function ago(ts) {
@@ -330,6 +372,13 @@ function ago(ts) {
 }
 
 function render(st) {
+  // Remember the fence of the holder before this one. "Replay a stale write"
+  // then always has a genuinely superseded token to send, instead of depending
+  // on somebody having pressed Kill first — which quietly turned the demo into
+  // "this write is allowed", the opposite of the point.
+  if (latest && latest.holder && st.holder?.fence !== latest.holder.fence) {
+    staleFence = latest.holder.fence;
+  }
   latest = st;
   $("m-fence").textContent = st.fence;
   $("m-queue").textContent = st.queue.length;

@@ -38,7 +38,7 @@ ledger stream from the arbiter over a WebSocket, and nothing is simulated.
 
 ```
 npm install
-npm test        # 26 tests, the guarantees above
+npm test        # 28 tests, the guarantees above
 npm run dev     # http://localhost:8787
 npm run deploy
 ```
@@ -51,7 +51,7 @@ POST /v1/resources/:name/heartbeat   { leaseId, fence, intent? }   -> { ok, shou
 POST /v1/resources/:name/release     { leaseId, fence, outcome? }
 POST /v1/resources/:name/drain
 GET  /v1/resources/:name/status
-GET  /v1/resources/:name/validate?fence=N
+GET  /v1/resources/:name/validate?fence=N   -> 200 valid / 409 { reason }
 GET  /v1/resources/:name/stream      (WebSocket, pushes status on every change)
 
 GET  /v1/quota/:provider/check       -> { state: ok | throttled | exhausted, ... }
