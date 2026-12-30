@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lockstep — contention arbiter for agent fleets</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0a0c10; --panel:#11141b; --panel2:#161a23; --line:#232935;
+  --txt:#e7ecf3; --dim:#8b95a7; --faint:#5a6476;
+  --ok:#3ddc97; --warn:#ffb020; --bad:#ff5c5c; --vip:#a78bfa; --acc:#4da3ff;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+}
+body{background:var(--bg);color:var(--txt);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1180px;margin:0 auto;padding:0 20px 56px}
+header{border-bottom:1px solid var(--line);position:sticky;top:0;background:rgba(10,12,16,.92);backdrop-filter:blur(12px);z-index:20}
+.hinner{max-width:1180px;margin:0 auto;padding:14px 20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.logo{display:flex;align-items:center;gap:9px;font-weight:650;letter-spacing:-.02em;font-size:15px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--faint);box-shadow:0 0 0 3px rgba(90,100,118,.16);transition:.25s}
+.dot.live{background:var(--ok);box-shadow:0 0 0 3px rgba(61,220,151,.16)}
+.conn{margin-left:auto;font-family:var(--mono);font-size:11.5px;color:var(--faint)}
+h1{font-size:25px;letter-spacing:-.025em;font-weight:650;margin:30px 0 6px;font-family:var(--mono)}
+.sub{color:var(--dim);font-size:14px;max-width:76ch;margin-bottom:22px}
+.grid{display:grid;gap:14px}
+.g2{grid-template-columns:1.5fr 1fr}
+.g3{grid-template-columns:repeat(3,1fr)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h3{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--faint);font-weight:600;margin-bottom:12px}
+.q{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:8px;background:var(--panel2);margin-bottom:6px;font-size:13px}
+.q .ix{font-family:var(--mono);color:var(--faint);font-size:11px;width:16px;flex:none}
+.q.hold{box-shadow:inset 0 0 0 1px rgba(77,163,255,.4)}
+.q.vip{box-shadow:inset 0 0 0 1px rgba(167,139,250,.45)}
+.q.yield{box-shadow:inset 0 0 0 1px rgba(255,176,32,.5)}
+.q .who{white-space:nowrap;font-weight:560}
+.q .st{color:var(--dim);font-size:12.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ago{margin-left:auto;color:var(--faint);font-family:var(--mono);font-size:11px;white-space:nowrap;flex:none}
+@media(max-width:860px){.q .st{display:none}}
+.empty{color:var(--faint);font-size:13px;padding:10px 2px}
+.btn{background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px 14px;font:inherit;font-size:13px;cursor:pointer}
+.btn:hover{border-color:var(--faint)}
+.btn:disabled{opacity:.4;cursor:default}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#04121f;font-weight:560}
+.btn.vipb{background:var(--vip);border-color:var(--vip);color:#160d2e;font-weight:560}
+.btn.dang{border-color:rgba(255,92,92,.45);color:#ffb3b3}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.led{font-family:var(--mono);font-size:12px;max-height:420px;overflow:auto}
+.led div.e{padding:6px 0;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:baseline}
+.led .t{color:var(--faint);flex:none}
+.led .ev{flex:none;width:86px}
+.led .ag{flex:none;min-width:78px;color:var(--dim)}
+.led .dt{color:var(--faint);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.e-granted,.e-promoted{color:var(--ok)}
+.e-yielded,.e-yield-requested{color:var(--warn)}
+.e-expired,.e-fence-rejected,.e-denied-quota{color:var(--bad)}
+.e-queued{color:var(--dim)}
+.e-released{color:var(--acc)}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
+.kv:last-child{border:0}
+.kv span:last-child{font-family:var(--mono);color:var(--dim);text-align:right}
+.big{font-size:27px;font-weight:650;letter-spacing:-.025em;font-family:var(--mono)}
+.bar{height:6px;border-radius:4px;background:var(--panel2);overflow:hidden;margin-top:9px}
+.bar i{display:block;height:100%;background:var(--ok);transition:width .3s linear}
+.bar i.warn{background:var(--warn)}
+.bar i.bad{background:var(--bad)}
+.note{font-size:12.5px;color:var(--faint);margin-top:12px;line-height:1.6}
+code{font-family:var(--mono);background:var(--panel2);padding:1.5px 5px;border-radius:4px;font-size:12px}
+.pill{font-size:11px;font-family:var(--mono);padding:3px 9px;border-radius:20px;white-space:nowrap}
+.p-ok{background:rgba(61,220,151,.14);color:var(--ok)}
+.p-thr{background:rgba(255,176,32,.14);color:var(--warn)}
+.p-exh{background:rgba(255,92,92,.14);color:var(--bad)}
+.say{font-size:13px;color:var(--dim);margin-top:10px;min-height:2.6em;line-height:1.6}
+.say b{color:var(--txt);font-weight:560}
+@media(max-width:860px){.g2,.g3{grid-template-columns:1fr}h1{font-size:19px;word-break:break-all}}
+</style></head><body>
+<header><div class="hinner">
+  <div class="logo"><span class="dot" id="dot"></span>Lockstep</div>
+  <div class="conn" id="conn">connecting…</div>
+</div></header>
+<div class="wrap">
+
+  <h1 id="resname">chrome:antara</h1>
+  <p class="sub">One logged-in browser session. Two agents driving it at once interleave their calls and
+  corrupt the post. Everything below is live: the agents are real HTTP clients against this deployment,
+  the queue and ledger stream from the arbiter over a WebSocket, and nothing on this page is simulated.</p>
+
+  <div class="grid g3" style="margin-bottom:14px">
+    <div class="card"><h3>Holder</h3><div class="big" id="m-holder">—</div>
+      <div class="bar"><i id="m-ttl" style="width:0"></i></div>
+      <div class="note" id="m-ttlnote">no lease</div></div>
+    <div class="card"><h3>Waiting</h3><div class="big" id="m-queue">0</div>
+      <div class="note" id="m-qnote">queue empty</div></div>
+    <div class="card"><h3>Fence</h3><div class="big" id="m-fence">0</div>
+      <div class="note">monotonic · never reused</div></div>
+  </div>
+
+  <div class="grid g2">
+    <div class="card"><h3>Queue</h3>
+      <div id="queue"><div class="empty">Nothing is holding this resource.</div></div>
+      <div class="row">
+        <button class="btn pri" id="b-bots">Start 3 agents</button>
+        <button class="btn vipb" id="b-vip">★ Human cuts in</button>
+        <button class="btn dang" id="b-kill">Kill the holder</button>
+        <button class="btn" id="b-stale">Replay a stale write</button>
+      </div>
+      <div class="row">
+        <button class="btn" id="b-drain">Drain</button>
+        <button class="btn" id="b-reset">Fresh resource</button>
+      </div>
+      <div class="say" id="say">Press <b>Start 3 agents</b>. Three real clients will contend for this one
+      resource; exactly one holds it at a time and the rest queue in arrival order.</div>
+    </div>
+
+    <div class="card"><h3>Quota gate · claude:subscription</h3>
+      <div class="kv"><span>State</span><span id="q-state" class="pill p-ok">ok</span></div>
+      <div class="kv"><span>Reopens</span><span id="q-until">—</span></div>
+      <div class="kv"><span>Reports seen</span><span id="q-seen">0</span></div>
+      <div class="row">
+        <button class="btn" id="q-thr">Report 429</button>
+        <button class="btn dang" id="q-exh">Report usage limit</button>
+        <button class="btn" id="q-ok">Report success</button>
+      </div>
+      <p class="note">A lease stops two agents touching one resource. This stops a whole fleet retrying a
+      limit that has not moved. A <code>429</code> buys a short, silent back-off; a hard
+      <code>usage limit</code> stands the fleet down for the window and alerts a human once.</p>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:14px"><h3>Ledger · append-only</h3>
+    <div class="led" id="led"><div class="empty">No events yet.</div></div>
+  </div>
+
+  <p class="note">API: <code>POST /v1/resources/:name/acquire</code> ·
+  <code>POST …/heartbeat</code> · <code>POST …/release</code> ·
+  <code>GET …/validate?fence=N</code> · <code>GET …/stream</code> (WebSocket) ·
+  <code>GET /v1/quota/:provider/check</code>.
+  Source and architecture notes in the repository.</p>
+</div>
+
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// A per-tab resource name, so two people opening this page at once are not
+// fighting over the same lease and wondering why the demo looks broken.
+function freshName() {
+  const n = `chrome:antara-${Math.random().toString(36).slice(2, 7)}`;
+  sessionStorage.setItem("lockstep:resource", n);
+  return n;
+}
+let RESOURCE = sessionStorage.getItem("lockstep:resource") || freshName();
+const PROVIDER = "claude:subscription";
+const base = () => `/v1/resources/${encodeURIComponent(RESOURCE)}`;
+
+async function api(action, body, method = "POST") {
+  const res = await fetch(`${base()}/${action}`, {
+    method,
+    headers: body ? { "content-type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, body: await res.json() };
+}
+async function quota(action, body) {
+  const res = await fetch(`/v1/quota/${encodeURIComponent(PROVIDER)}/${action}`, {
+    method: body ? "POST" : "GET",
+    headers: body ? { "content-type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return res.json();
+}
+
+const say = (html) => ($("say").innerHTML = html);
+
+// ----------------------------------------------------------------- agents
+/**
+ * A real client, not a simulation. It acquires, heartbeats while it works,
+ * checks `shouldYield` at each unit boundary, and releases. Killing one simply
+ * stops its heartbeat — the arbiter then reclaims the lease on TTL, which is
+ * exactly what happens when a process dies in production.
+ */
+const agents = new Map();
+let lastFence = null;
+// The fence a killed holder was carrying — the one a zombie would replay.
+let staleFence = null;
+
+async function runAgent(name, opts = {}) {
+  const { lane = "bot", units = 6, ttlMs = 12_000, unitMs = 1600 } = opts;
+  const a = { name, alive: true, lane, state: "acquiring" };
+  agents.set(name, a);
+
+  let ticket;
+  let lease = null;
+  while (a.alive && !lease) {
+    const { body } = await api("acquire", { agent: name, lane, ttlMs, intent: "waiting", ticket });
+    if (body.granted) lease = body;
+    else { ticket = body.ticket; await sleep(400); }
+  }
+  if (!lease || !a.alive) { agents.delete(name); return; }
+
+  a.lease = lease;
+  lastFence = lease.fence;
+
+  // Show the first unit immediately rather than leaving the stale "waiting"
+  // intent on screen until the first heartbeat lands.
+  await api("heartbeat", { leaseId: lease.leaseId, fence: lease.fence, intent: `unit 1/${units}` });
+
+  for (let u = 1; u <= units; u++) {
+    if (!a.alive) return; // killed mid-hold: no release, no heartbeat
+    a.state = `unit ${u}/${units}`;
+    await sleep(unitMs); // the unit of work itself — never interrupted
+    if (!a.alive) return;
+
+    const { body: hb, status } = await api("heartbeat", {
+      leaseId: lease.leaseId,
+      fence: lease.fence,
+      intent: `unit ${u}/${units}`,
+    });
+
+    if (status === 409 || !hb.ok) {
+      say(`<b>${name}</b> was fenced out — its lease had already been reclaimed, so its next write is refused rather than silently racing the new holder.`);
+      agents.delete(name);
+      return;
+    }
+
+    if (hb.shouldYield) {
+      await api("release", {
+        leaseId: lease.leaseId,
+        fence: lease.fence,
+        outcome: "yielded",
+        note: `yielded after unit ${u}/${units}`,
+      });
+      say(`<b>${name}</b> was asked to yield (${hb.yieldReason}) and stood down <b>after finishing unit ${u}/${units}</b> — not mid-write. It rejoins the back of the queue with ${units - u} units left.`);
+      agents.delete(name);
+      if (units - u > 0) runAgent(name, { ...opts, units: units - u });
+      return;
+    }
+  }
+
+  await api("release", { leaseId: lease.leaseId, fence: lease.fence, outcome: "done" });
+  agents.delete(name);
+}
+
+// ---------------------------------------------------------------- controls
+$("b-bots").onclick = async () => {
+  say("Three real clients are contending. Watch the queue: one holder, the others in arrival order.");
+  runAgent("redditAgent");
+  await sleep(250);
+  runAgent("twitterAgent");
+  await sleep(250);
+  runAgent("linkedinAgent");
+};
+
+$("b-vip").onclick = () => {
+  say("A human joined the <b>VIP lane</b>. The holder is asked to yield at its next unit boundary; if it ignores the request, the grace period runs out and the arbiter force-expires it.");
+  runAgent("hemant", { lane: "vip", units: 3, unitMs: 1400 });
+};
+
+$("b-kill").onclick = async () => {
+  const holder = latest?.holder?.agent;
+  const a = holder && agents.get(holder);
+  if (!a) { say("Nothing is holding the resource right now."); return; }
+  a.alive = false;         // stop heartbeating, never release
+  staleFence = a.lease?.fence ?? latest?.holder?.fence ?? null;
+  agents.delete(holder);
+  say(`<b>${holder}</b> has stopped heartbeating, as a crashed process would. Its lease is not released — the arbiter reclaims it when the TTL runs out, then promotes the next waiter. Watch the bar drain.`);
+};
+
+$("b-stale").onclick = async () => {
+  const fence = staleFence ?? lastFence;
+  if (fence === null) { say("Run the agents first so there is a fence to replay."); return; }
+  const r = await fetch(`${base()}/validate?fence=${fence}`);
+  const body = await r.json();
+  say(body.valid
+    ? `Fence <b>${fence}</b> is still current, so this write is allowed. Kill the holder, wait for its lease to expire, then try again to see the same write refused.`
+    : `Write carrying fence <b>${fence}</b> <b>refused</b> — the resource has moved on to fence ${body.current}. This is what makes lease expiry safe: a zombie holder waking up mid-request cannot overwrite the agent that replaced it.`);
+};
+
+$("b-drain").onclick = async () => {
+  const { body } = await api("drain");
+  say(body.ok
+    ? "Drain requested. The holder is asked to finish its current unit and stand down — the same path a deploy or a maintenance window would use."
+    : "Nothing to drain: either nobody holds it, or a yield has already been requested.");
+};
+
+$("b-reset").onclick = () => {
+  for (const a of agents.values()) a.alive = false;
+  agents.clear();
+  RESOURCE = freshName();
+  lastFence = null;
+  $("resname").textContent = RESOURCE;
+  connect();
+  say("New resource. Press <b>Start 3 agents</b> to begin again.");
+};
+
+$("q-thr").onclick = async () => {
+  const r = await quota("report", { agent: "redditAgent", signal: "throttled", detail: "429 from provider" });
+  await refreshQuota();
+  say(`Throttle recorded. The fleet backs off for minutes and <b>nobody is alerted</b> — this is ordinary behaviour under load. (alert: ${r.alert})`);
+};
+$("q-exh").onclick = async () => {
+  const r = await quota("report", { agent: "twitterAgent", signal: "exhausted", detail: "usage limit reached" });
+  await refreshQuota();
+  say(`Hard exhaustion recorded. The whole fleet stands down for the window, and a human is alerted <b>once</b> — the second agent to discover the same limit raises no new alarm. (alert: ${r.alert})`);
+};
+$("q-ok").onclick = async () => {
+  await quota("report", { agent: "redditAgent", signal: "ok" });
+  await refreshQuota();
+  say("Success reported. That reopens the gate after a throttle, but it does not buy back a spent window after hard exhaustion.");
+};
+
+// ----------------------------------------------------------------- render
+let latest = null;
+
+function renderQuota(state) {
+  const el = $("q-state");
+  el.textContent = state.state;
+  el.className = "pill " + (state.state === "ok" ? "p-ok" : state.state === "throttled" ? "p-thr" : "p-exh");
+  $("q-until").textContent = state.retryAfter
+    ? new Date(state.retryAfter).toLocaleTimeString()
+    : "—";
+}
+
+async function refreshQuota() {
+  const [state, log] = await Promise.all([quota("check"), quota("history")]);
+  renderQuota(state);
+  $("q-seen").textContent = log.length;
+}
+
+function ago(ts) {
+  const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}`;
+}
+
+function render(st) {
+  latest = st;
+  $("m-fence").textContent = st.fence;
+  $("m-queue").textContent = st.queue.length;
+  $("m-qnote").textContent = st.queue.length ? "in arrival order, VIP first" : "queue empty";
+
+  const h = st.holder;
+  $("m-holder").textContent = h ? h.agent : "—";
+
+  const bar = $("m-ttl");
+  if (h) {
+    const total = h.expiresAt - h.acquiredAt;
+    const left = Math.max(0, h.expiresAt - Date.now());
+    bar.style.width = `${Math.min(100, (left / total) * 100)}%`;
+    bar.className = h.yieldRequested ? "warn" : left < 4000 ? "bad" : "";
+    $("m-ttlnote").textContent = h.yieldRequested
+      ? `yield requested · ${Math.ceil(Math.max(0, (h.yieldDeadline ?? 0) - Date.now()) / 1000)}s grace`
+      : `lease expires in ${Math.ceil(left / 1000)}s`;
+  } else {
+    bar.style.width = "0";
+    bar.className = "";
+    $("m-ttlnote").textContent = "no lease";
+  }
+
+  const rows = [];
+  if (h) {
+    rows.push(`<div class="q hold${h.yieldRequested ? " yield" : ""}${h.lane === "vip" ? " vip" : ""}">
+      <span class="ix">${h.lane === "vip" ? "★" : "●"}</span>
+      <span class="who">${h.agent}</span>
+      <span class="st">${h.intent || "holding"}${h.yieldRequested ? " · asked to yield" : ""}</span>
+      <span class="ago">fence ${h.fence} · ${ago(h.acquiredAt)}</span></div>`);
+  }
+  st.queue.forEach((w, i) => {
+    rows.push(`<div class="q${w.lane === "vip" ? " vip" : ""}">
+      <span class="ix">${w.lane === "vip" ? "★" : i + 1}</span>
+      <span class="who">${w.agent}</span>
+      <span class="st">${w.lane === "vip" ? "human — cuts the queue" : "waiting"}</span>
+      <span class="ago">${ago(w.enqueuedAt)}</span></div>`);
+  });
+  $("queue").innerHTML = rows.length
+    ? rows.join("")
+    : `<div class="empty">Nothing is holding this resource.</div>`;
+
+  $("led").innerHTML = st.ledger.length
+    ? st.ledger
+        .map((e) => `<div class="e"><span class="t">${new Date(e.at).toLocaleTimeString()}</span>
+          <span class="ev e-${e.kind}">${e.kind}</span>
+          <span class="ag">${e.agent}</span>
+          <span class="dt">${e.fence !== null ? `fence ${e.fence} · ` : ""}${e.detail}</span></div>`)
+        .join("")
+    : `<div class="empty">No events yet.</div>`;
+}
+
+// ------------------------------------------------------------- connection
+let ws;
+function connect() {
+  ws?.close();
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  ws = new WebSocket(`${proto}//${location.host}${base()}/stream`);
+  ws.onopen = () => { $("dot").classList.add("live"); $("conn").textContent = "live · websocket"; };
+  ws.onclose = () => {
+    $("dot").classList.remove("live");
+    $("conn").textContent = "reconnecting…";
+    setTimeout(connect, 1500);
+  };
+  ws.onmessage = (ev) => {
+    if (ev.data === "pong") return;
+    const msg = JSON.parse(ev.data);
+    if (msg.type === "status") render(msg.status);
+  };
+}
+
+$("resname").textContent = RESOURCE;
+connect();
+refreshQuota();
+
+// The TTL bar and the "waiting 4s" counters move between events, so repaint on
+// a timer from the last status rather than asking the server for a new one.
+setInterval(() => latest && render(latest), 500);
+setInterval(() => ws?.readyState === 1 && ws.send("ping"), 20_000);
+setInterval(refreshQuota, 5_000);
+</script>
+</body></html>

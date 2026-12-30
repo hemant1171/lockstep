@@ -1,0 +1,38 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "lockstep",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-22",
+  "compatibility_flags": ["nodejs_compat"],
+
+  "observability": {
+    "enabled": true
+  },
+
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+
+  "durable_objects": {
+    "bindings": [
+      {
+        // One instance per scarce resource. The instance IS the lock.
+        "name": "ARBITER",
+        "class_name": "ResourceArbiter"
+      },
+      {
+        // One instance per shared provider quota.
+        "name": "QUOTA",
+        "class_name": "QuotaGate"
+      }
+    ]
+  },
+
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["ResourceArbiter", "QuotaGate"]
+    }
+  ]
+}
