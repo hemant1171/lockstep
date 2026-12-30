@@ -95,7 +95,16 @@ def s_fence(p, b):
     # reason, and the screen then says "moved on to" the same fence number.
     tap(p, "#b-bots")
     wait_for_holder(p)
-    p.wait_for_timeout(2500)
+    # Wait for the lease to change hands at least once. Replaying a token while
+    # its own holder is still live is a *valid* write, and the screen then says
+    # "this write is allowed" under narration claiming the opposite.
+    first = p.eval_on_selector("#m-holder", "el => el.textContent")
+    p.wait_for_function(
+        "f => document.getElementById('m-holder').textContent !== f",
+        arg=first, timeout=25000,
+    )
+    wait_for_holder(p)
+    p.wait_for_timeout(600)
     tap(p, "#b-stale")
 
 

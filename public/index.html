@@ -188,6 +188,7 @@ const agents = new Map();
 let lastFence = null;
 // The fence a killed holder was carrying — the one a zombie would replay.
 let staleFence = null;
+let lastHolderFence = null;
 
 async function runAgent(name, opts = {}) {
   const { lane = "bot", units = 6, ttlMs = 12_000, unitMs = 1600 } = opts;
@@ -272,8 +273,16 @@ $("b-kill").onclick = async () => {
 };
 
 $("b-stale").onclick = async () => {
-  const fence = staleFence ?? (lastFence !== null ? lastFence - 1 : null);
-  if (fence === null || fence < 1) { say("Run the agents first so there is an old fence to replay."); return; }
+  // Never replay the fence the current holder is carrying: that is a valid
+  // write, and showing it under a claim that it is refused is worse than
+  // showing nothing.
+  const live = latest?.holder?.fence ?? null;
+  let fence = staleFence !== null && staleFence !== live ? staleFence : null;
+  if (fence === null && live !== null) fence = live - 1;
+  if (fence === null || fence < 1) {
+    say("Run the agents first, and let one lease finish, so there is an old fence to replay.");
+    return;
+  }
   const r = await fetch(`${base()}/validate?fence=${fence}`);
   const body = await r.json();
   if (body.valid) {
@@ -376,8 +385,14 @@ function render(st) {
   // then always has a genuinely superseded token to send, instead of depending
   // on somebody having pressed Kill first — which quietly turned the demo into
   // "this write is allowed", the opposite of the point.
-  if (latest && latest.holder && st.holder?.fence !== latest.holder.fence) {
-    staleFence = latest.holder.fence;
+  //
+  // Tracked against the last fence actually *held*, not against the previous
+  // frame: a resource that sits empty between two holders used to wipe the
+  // comparison, and the button then replayed the live fence.
+  const hf = st.holder?.fence ?? null;
+  if (hf !== null) {
+    if (lastHolderFence !== null && hf !== lastHolderFence) staleFence = lastHolderFence;
+    lastHolderFence = hf;
   }
   latest = st;
   $("m-fence").textContent = st.fence;
