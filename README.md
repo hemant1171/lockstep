@@ -43,6 +43,19 @@ npm run dev     # http://localhost:8787
 npm run deploy
 ```
 
+Tests prove the guarantees in isolation. `demo/fleet.py` proves them against
+the live deployment with real agents: separate OS processes, real `claude -p`
+calls, one real shared file. Switching the arbiter off is one flag, and it
+corrupts the file every time.
+
+```bash
+python3 demo/fleet.py --agents 4 --no-lease --fresh   # INTERLEAVED
+python3 demo/fleet.py --agents 4 --vip --chaos --fresh # no interleaving
+```
+
+Measured results and what the lease deliberately does *not* fix are in
+[demo/FLEET.md](demo/FLEET.md).
+
 ## The API
 
 ```http
